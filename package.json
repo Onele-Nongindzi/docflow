@@ -1,0 +1,14 @@
+{
+  "name": "docflow",
+  "private": true,
+  "description": "Document upload and approval workflow: React + Node.js + JWT",
+  "scripts": {
+    "setup": "npm install --prefix server && npm install --prefix client",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "build": "npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "test": "npm test --prefix server"
+  },
+  "engines": { "node": ">=22.13" }
+}

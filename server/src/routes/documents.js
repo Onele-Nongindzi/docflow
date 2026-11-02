@@ -1,0 +1,185 @@
+import { Router } from 'express';
+import multer from 'multer';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { transaction } from '../db.js';
+import { badRequest, conflict, forbidden, notFound, validate } from '../errors.js';
+import { isReviewer, requireReviewer } from '../middleware/auth.js';
+
+export const FOLDERS = ['Finance', 'HR', 'Onboarding', 'Operations', 'Policies'];
+
+const ALLOWED_TYPES = {
+  'application/pdf': '.pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'text/plain': '.txt',
+};
+export const MAX_BYTES = 10 * 1024 * 1024;
+
+const uploadSchema = z.object({
+  title: z.string().trim().min(3, 'Title must be at least 3 characters').max(120),
+  description: z.string().trim().max(500).optional().default(''),
+  folder: z.enum(FOLDERS, { error: 'Choose a valid folder' }),
+});
+
+const listSchema = z.object({
+  status: z.enum(['pending', 'approved', 'rejected']).optional(),
+  folder: z.enum(FOLDERS).optional(),
+  q: z.string().trim().max(100).optional(),
+  mine: z.enum(['true', 'false']).optional(),
+});
+
+const rejectSchema = z.object({
+  reason: z.string().trim().min(5, 'Please give a reason of at least 5 characters').max(500),
+});
+
+const SELECT_DOC = `
+  SELECT d.*, u.full_name AS uploader_name, r.full_name AS reviewer_name
+  FROM documents d
+  JOIN users u ON u.id = d.uploader_id
+  LEFT JOIN users r ON r.id = d.reviewer_id`;
+
+const toPublic = (d) => ({
+  id: d.id,
+  title: d.title,
+  description: d.description,
+  folder: d.folder,
+  fileName: d.original_name,
+  mimeType: d.mime_type,
+  sizeBytes: d.size_bytes,
+  status: d.status,
+  uploader: { id: d.uploader_id, name: d.uploader_name },
+  reviewer: d.reviewer_id ? { id: d.reviewer_id, name: d.reviewer_name } : null,
+  rejectionReason: d.rejection_reason,
+  uploadedAt: d.uploaded_at,
+  reviewedAt: d.reviewed_at,
+});
+
+/**
+ * Visibility rule: approved documents are visible to everyone; pending and
+ * rejected documents are only visible to their uploader and to reviewers.
+ */
+const canView = (user, doc) =>
+  doc.status === 'approved' || doc.uploader_id === user.id || isReviewer(user);
+
+export function documentRoutes(db, { uploadDir, notifier }) {
+  const router = Router();
+  fs.mkdirSync(uploadDir, { recursive: true });
+
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: uploadDir,
+      // Never trust the client filename on disk; store under a random name.
+      filename: (_req, file, cb) => cb(null, crypto.randomUUID() + ALLOWED_TYPES[file.mimetype]),
+    }),
+    limits: { fileSize: MAX_BYTES, files: 1 },
+    fileFilter: (_req, file, cb) =>
+      ALLOWED_TYPES[file.mimetype]
+        ? cb(null, true)
+        : cb(badRequest('Unsupported file type. Upload a PDF, Word, Excel, image or text file.')),
+  });
+
+  const getDoc = db.prepare(`${SELECT_DOC} WHERE d.id = ?`);
+  const loadVisible = (id, user) => {
+    const doc = getDoc.get(Number(id));
+    if (!doc || !canView(user, doc)) throw notFound('Document not found');
+    return doc;
+  };
+
+  router.get('/', (req, res) => {
+    const f = validate(listSchema, req.query);
+    const where = [];
+    const params = [];
+    if (!isReviewer(req.user)) {
+      where.push("(d.status = 'approved' OR d.uploader_id = ?)");
+      params.push(req.user.id);
+    }
+    if (f.status) (where.push('d.status = ?'), params.push(f.status));
+    if (f.folder) (where.push('d.folder = ?'), params.push(f.folder));
+    if (f.mine === 'true') (where.push('d.uploader_id = ?'), params.push(req.user.id));
+    if (f.q) {
+      where.push(
+        "(d.title LIKE ? ESCAPE '\\' OR d.description LIKE ? ESCAPE '\\' OR d.original_name LIKE ? ESCAPE '\\')"
+      );
+      const like = `%${f.q.replace(/[%_]/g, '\\$&')}%`;
+      params.push(like, like, like);
+    }
+    const sql = `${SELECT_DOC} ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+                 ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 200`;
+    res.json(db.prepare(sql).all(...params).map(toPublic));
+  });
+
+  router.get('/stats', (req, res) => {
+    const scope = isReviewer(req.user) ? '' : "WHERE status = 'approved' OR uploader_id = ?";
+    const rows = db
+      .prepare(`SELECT status, COUNT(*) AS n FROM documents ${scope} GROUP BY status`)
+      .all(...(scope ? [req.user.id] : []));
+    const stats = { pending: 0, approved: 0, rejected: 0 };
+    for (const r of rows) stats[r.status] = r.n;
+    res.json({ ...stats, total: stats.pending + stats.approved + stats.rejected });
+  });
+
+  router.get('/folders', (_req, res) => res.json(FOLDERS));
+
+  router.get('/:id', (req, res) => res.json(toPublic(loadVisible(req.params.id, req.user))));
+
+  router.get('/:id/download', (req, res) => {
+    const doc = loadVisible(req.params.id, req.user);
+    res.download(path.join(uploadDir, doc.stored_name), doc.original_name);
+  });
+
+  router.post('/', upload.single('file'), (req, res) => {
+    const cleanup = () => req.file && fs.rmSync(req.file.path, { force: true });
+    try {
+      if (!req.file) throw badRequest('Attach a file to upload');
+      const data = validate(uploadSchema, req.body);
+      const doc = transaction(db, () => {
+        const { lastInsertRowid } = db
+          .prepare(
+            `INSERT INTO documents (title, description, folder, original_name, stored_name, mime_type, size_bytes, uploader_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(data.title, data.description, data.folder, req.file.originalname,
+               req.file.filename, req.file.mimetype, req.file.size, req.user.id);
+        const created = getDoc.get(lastInsertRowid);
+        notifier.documentSubmitted(created, req.user);
+        return created;
+      });
+      res.status(201).json(toPublic(doc));
+    } catch (err) {
+      cleanup();
+      throw err;
+    }
+  });
+
+  const review = (decision) => (req, res) => {
+    const reason = decision === 'rejected' ? validate(rejectSchema, req.body ?? {}).reason : null;
+    const doc = loadVisible(req.params.id, req.user);
+    if (doc.uploader_id === req.user.id) {
+      throw forbidden('You cannot review a document you uploaded');
+    }
+    const updated = transaction(db, () => {
+      // The status guard makes this safe if two approvers act at the same time.
+      const { changes } = db
+        .prepare(
+          `UPDATE documents SET status = ?, reviewer_id = ?, rejection_reason = ?, reviewed_at = datetime('now')
+           WHERE id = ? AND status = 'pending'`
+        )
+        .run(decision, req.user.id, reason, doc.id);
+      if (changes === 0) throw conflict(`This document has already been ${doc.status}`);
+      const after = getDoc.get(doc.id);
+      notifier.documentReviewed(after);
+      return after;
+    });
+    res.json(toPublic(updated));
+  };
+
+  router.post('/:id/approve', requireReviewer, review('approved'));
+  router.post('/:id/reject', requireReviewer, review('rejected'));
+
+  return router;
+}
