@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, downloadDocument } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { formatBytes, formatDate, timeAgo } from '../lib/format.js';
 import ActivityTimeline from './ActivityTimeline.jsx';
 import ConfirmButton from './ConfirmButton.jsx';
-import { ArchiveIcon, CloseIcon, DownloadIcon, FileIcon } from './Icons.jsx';
+import FilePreview, { canPreview } from './FilePreview.jsx';
+import { ArchiveIcon, CloseIcon, DownloadIcon, EyeIcon, FileIcon } from './Icons.jsx';
 import ResubmitForm from './ResubmitForm.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import VersionHistory from './VersionHistory.jsx';
@@ -17,6 +18,7 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [resubmitting, setResubmitting] = useState(false);
+  const [preview, setPreview] = useState(null); // { path, fileName, mimeType, sizeBytes }
 
   useEffect(() => {
     setDoc(null);
@@ -24,6 +26,7 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
     setRejecting(false);
     setReason('');
     setResubmitting(false);
+    setPreview(null);
     api(`/documents/${docId}`).then(setDoc).catch((e) => setError(e.message));
     const esc = (e) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', esc);
@@ -58,6 +61,7 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
     }
   };
 
+  const closePreview = useCallback(() => setPreview(null), []);
   const archived = Boolean(doc?.archived);
   const isOwner = doc && doc.uploader.id === user.id;
   const canReview = doc && !archived && isReviewer && doc.status === 'pending' && !isOwner;
@@ -115,17 +119,29 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
               </div>
             )}
 
-            <button
-              onClick={() => downloadDocument(doc).catch((e) => setError(e.message))}
-              className="flex w-full items-center gap-3 rounded-xl border border-slate-200 p-3 text-left hover:border-indigo-300 hover:bg-indigo-50/40"
-            >
-              <FileIcon className="h-8 w-8 text-indigo-500" />
-              <span className="flex-1 truncate">
+            <div className="flex items-center gap-3 rounded-xl border border-slate-200 p-3">
+              <FileIcon className="h-8 w-8 shrink-0 text-indigo-500" />
+              <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{doc.fileName}</span>
                 <span className="text-xs text-slate-400">{formatBytes(doc.sizeBytes)}</span>
               </span>
-              <DownloadIcon className="h-5 w-5 text-slate-400" />
-            </button>
+              {canPreview(doc.mimeType) && (
+                <button
+                  onClick={() => setPreview({ path: `/documents/${doc.id}/download`, fileName: doc.fileName, mimeType: doc.mimeType, sizeBytes: doc.sizeBytes })}
+                  className="rounded-lg p-2 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"
+                  aria-label="Preview" title="Preview"
+                >
+                  <EyeIcon className="h-5 w-5" />
+                </button>
+              )}
+              <button
+                onClick={() => downloadDocument(doc).catch((e) => setError(e.message))}
+                className="rounded-lg p-2 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"
+                aria-label="Download" title="Download"
+              >
+                <DownloadIcon className="h-5 w-5" />
+              </button>
+            </div>
 
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
               <dt className="text-slate-400">Folder</dt><dd>{doc.folder}</dd>
@@ -138,7 +154,7 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
             {showVersions && (
               <section>
                 <h3 className="mb-3 text-sm font-semibold text-slate-700">Version history</h3>
-                <VersionHistory doc={doc} />
+                <VersionHistory doc={doc} onPreview={setPreview} />
               </section>
             )}
 
@@ -222,6 +238,7 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
           </div>
         )}
       </aside>
+      {preview && <FilePreview {...preview} onClose={closePreview} />}
     </div>
   );
 }

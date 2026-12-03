@@ -41,7 +41,7 @@ const PAGE = 50;
 const toPublicFolder = (f) => ({ id: f.id, name: f.name, documentCount: f.document_count });
 
 /** Admin-only endpoints. Mounted behind requireAuth + requireAdmin. */
-export function adminRoutes(db, { audit }) {
+export function adminRoutes(db, { audit, events }) {
   const router = Router();
 
   const SELECT_USERS = `
@@ -72,6 +72,9 @@ export function adminRoutes(db, { audit }) {
       if (updated.is_active !== before.is_active) log(updated.is_active ? 'user.reactivated' : 'user.deactivated');
       return updated;
     });
+    // Deactivated users lose their live stream at once; others re-read their account.
+    if (!after.is_active) events?.disconnect(after.id);
+    else events?.sendTo(after.id, { type: 'account' });
     res.json(toPublicUser(after));
   });
 
@@ -95,6 +98,7 @@ export function adminRoutes(db, { audit }) {
       audit.log({ actor: req.user, action: 'folder.created', detail: created.name });
       return created;
     });
+    events?.broadcast({ type: 'folders' });
     res.status(201).json(toPublicFolder(folder));
   });
 
@@ -114,6 +118,7 @@ export function adminRoutes(db, { audit }) {
       }
       return updated;
     });
+    events?.broadcast({ type: 'folders' });
     res.json(toPublicFolder(after));
   });
 
@@ -127,6 +132,7 @@ export function adminRoutes(db, { audit }) {
       db.prepare('DELETE FROM folders WHERE id = ?').run(folder.id);
       audit.log({ actor: req.user, action: 'folder.deleted', detail: folder.name });
     });
+    events?.broadcast({ type: 'folders' });
     res.status(204).end();
   });
 

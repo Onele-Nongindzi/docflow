@@ -16,6 +16,7 @@ export class ApiError extends Error {
 
 let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => (onUnauthorized = fn);
+export const notifyUnauthorized = () => onUnauthorized();
 
 /** Small fetch wrapper: adds the JWT, parses JSON and normalises errors. */
 export async function api(path, { method = 'GET', body, form } = {}) {

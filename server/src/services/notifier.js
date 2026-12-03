@@ -11,7 +11,7 @@ export const consoleMailer = {
   },
 };
 
-export function createNotifier(db, mailer = consoleMailer) {
+export function createNotifier(db, mailer = consoleMailer, events = null) {
   const insert = db.prepare(
     'INSERT INTO notifications (user_id, document_id, type, message) VALUES (?, ?, ?, ?)'
   );
@@ -22,6 +22,7 @@ export function createNotifier(db, mailer = consoleMailer) {
 
   const notify = (user, documentId, type, message) => {
     insert.run(user.id, documentId, type, message);
+    events?.sendTo(user.id, { type: 'notification' });
     // Fire-and-forget: a mail outage must never fail the request.
     Promise.resolve(mailer.send({ to: user.email, subject: message })).catch((err) =>
       console.error('[mail] failed:', err.message)

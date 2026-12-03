@@ -97,7 +97,9 @@ const toPublicVersion = (v, current) => ({
   reviewedAt: v.reviewed_at,
 });
 
-export function documentRoutes(db, { uploadDir, notifier, audit }) {
+export function documentRoutes(db, { uploadDir, notifier, audit, events }) {
+  /** Tells every open tab that a document list may be out of date. */
+  const changed = () => events?.broadcast({ type: 'documents' });
   const router = Router();
   fs.mkdirSync(uploadDir, { recursive: true });
 
@@ -222,6 +224,7 @@ export function documentRoutes(db, { uploadDir, notifier, audit }) {
         notifier.documentSubmitted(created, req.user);
         return created;
       });
+      changed();
       res.status(201).json(toPublic(doc));
     } catch (err) {
       cleanup();
@@ -263,6 +266,7 @@ export function documentRoutes(db, { uploadDir, notifier, audit }) {
         notifier.documentResubmitted(after, req.user);
         return after;
       });
+      changed();
       res.json(toPublic(updated));
     } catch (err) {
       cleanup();
@@ -291,6 +295,7 @@ export function documentRoutes(db, { uploadDir, notifier, audit }) {
       notifier.documentReviewed(after);
       return after;
     });
+    changed();
     res.json(toPublic(updated));
   };
 
@@ -315,6 +320,7 @@ export function documentRoutes(db, { uploadDir, notifier, audit }) {
       notifier.documentArchiveChanged(after, req.user, archive);
       return after;
     });
+    changed();
     res.json(toPublic(updated));
   };
 

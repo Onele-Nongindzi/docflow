@@ -53,7 +53,8 @@ export default function Documents({ view }) {
   const q = useDebounced(query);
 
   useEffect(() => setStatus(view === 'review' ? 'pending' : ''), [view]);
-  useEffect(() => { api('/documents/folders').then(setFolders); }, []);
+  // Re-read folders on every refresh too, since admins can rename or add them at any time.
+  useEffect(() => { api('/documents/folders').then(setFolders); }, [version]);
 
   useEffect(() => {
     if (focusId) {

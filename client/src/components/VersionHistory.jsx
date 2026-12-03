@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api, downloadFile } from '../lib/api.js';
 import { formatBytes, formatDate, timeAgo } from '../lib/format.js';
-import { DownloadIcon } from './Icons.jsx';
+import { canPreview } from './FilePreview.jsx';
+import { DownloadIcon, EyeIcon } from './Icons.jsx';
 import StatusBadge from './StatusBadge.jsx';
 
 /** Every version of a document, newest first, with the decision each one got. */
-export default function VersionHistory({ doc }) {
+export default function VersionHistory({ doc, onPreview }) {
   const [versions, setVersions] = useState(null);
   const [error, setError] = useState('');
 
@@ -42,6 +43,14 @@ export default function VersionHistory({ doc }) {
             <span className="truncate">{v.fileName}</span>
             <span className="shrink-0 font-normal text-slate-400">({formatBytes(v.sizeBytes)})</span>
           </button>
+          {onPreview && canPreview(v.mimeType) && (
+            <button
+              onClick={() => onPreview({ path: `/documents/${doc.id}/versions/${v.version}/download`, fileName: v.fileName, mimeType: v.mimeType, sizeBytes: v.sizeBytes })}
+              className="ml-3 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-indigo-700"
+            >
+              <EyeIcon className="h-3.5 w-3.5" /> Preview
+            </button>
+          )}
         </li>
       ))}
     </ol>

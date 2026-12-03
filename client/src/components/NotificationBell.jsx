@@ -3,7 +3,8 @@ import { api } from '../lib/api.js';
 import { timeAgo } from '../lib/format.js';
 import { BellIcon } from './Icons.jsx';
 
-const POLL_MS = 15000;
+// Live events normally trigger reloads; polling is only a safety net while disconnected.
+const POLL_MS = 15_000;
 const dot = {
   submitted: 'bg-amber-400', approved: 'bg-emerald-500', rejected: 'bg-rose-500', archived: 'bg-slate-400', restored: 'bg-sky-500',
 };
@@ -13,7 +14,7 @@ const dot = {
  * The dropdown is absolutely positioned under the bell, capped to the viewport
  * height and scrolls internally, so it never pushes or overlaps page content.
  */
-export default function NotificationBell({ onChange, onOpenDocument }) {
+export default function NotificationBell({ reloadKey, live, onChange, onOpenDocument }) {
   const [data, setData] = useState({ unread: 0, items: [] });
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
@@ -27,18 +28,19 @@ export default function NotificationBell({ onChange, onOpenDocument }) {
           if (!alive) return;
           setData(d);
           const newest = d.items[0]?.id ?? 0;
-          // A new notification means a document changed status: refresh lists.
-          if (lastSeen.current !== null && newest !== lastSeen.current) onChange?.();
+          // While polling, a new notification is the only sign that a document changed status.
+          // (When live, the server sends a separate "documents" event for that.)
+          if (!live && lastSeen.current !== null && newest !== lastSeen.current) onChange?.();
           lastSeen.current = newest;
         })
         .catch(() => {});
     load();
-    const t = setInterval(load, POLL_MS);
+    const t = live ? null : setInterval(load, POLL_MS);
     return () => {
       alive = false;
       clearInterval(t);
     };
-  }, [onChange]);
+  }, [onChange, reloadKey, live]);
 
   useEffect(() => {
     if (!open) return;

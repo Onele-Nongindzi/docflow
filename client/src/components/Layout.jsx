@@ -1,15 +1,32 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { useAuth } from '../lib/auth.jsx';
+import { subscribeEvents } from '../lib/events.js';
 import { initials } from '../lib/format.js';
 import { ArchiveIcon, CheckListIcon, FolderIcon, Logo, LogoutIcon, ShieldIcon, UserDocIcon } from './Icons.jsx';
 import NotificationBell from './NotificationBell.jsx';
 
 export default function Layout() {
-  const { user, isReviewer, isAdmin, logout } = useAuth();
+  const { user, isReviewer, isAdmin, logout, refreshUser } = useAuth();
   const [version, setVersion] = useState(0);
+  const [notificationsKey, setNotificationsKey] = useState(0);
+  const [live, setLive] = useState(false);
   const [focusId, setFocusId] = useState(null);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+
+  // One live connection per tab: lists, the bell and the account refresh themselves when told to.
+  useEffect(
+    () =>
+      subscribeEvents(
+        (name) => {
+          if (name === 'documents' || name === 'folders') refresh();
+          else if (name === 'notification') setNotificationsKey((k) => k + 1);
+          else if (name === 'account') refreshUser();
+        },
+        { onStatus: setLive }
+      ),
+    [refresh, refreshUser]
+  );
 
   const nav = [
     { to: '/', label: 'Directory', icon: FolderIcon, end: true },
@@ -50,7 +67,7 @@ export default function Layout() {
             <span className="font-bold">DocFlow</span>
           </div>
           <div className="flex-1" />
-          <NotificationBell onChange={refresh} onOpenDocument={setFocusId} />
+          <NotificationBell reloadKey={notificationsKey} live={live} onChange={refresh} onOpenDocument={setFocusId} />
           <div className="flex items-center gap-3 border-l border-slate-200 pl-3">
             <span className="grid h-9 w-9 place-items-center rounded-full bg-indigo-600 text-sm font-semibold text-white">
               {initials(user.fullName)}

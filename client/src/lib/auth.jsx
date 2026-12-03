@@ -21,6 +21,8 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, [logout]);
 
+  const refreshUser = useCallback(() => api('/auth/me').then(setUser).catch(() => {}), []);
+
   const signIn = async (path, payload) => {
     const { token, user } = await api(path, { method: 'POST', body: payload });
     tokenStore.set(token);
@@ -35,6 +37,7 @@ export function AuthProvider({ children }) {
     login: (email, password) => signIn('/auth/login', { email, password }),
     register: (data) => signIn('/auth/register', data),
     logout,
+    refreshUser,
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
