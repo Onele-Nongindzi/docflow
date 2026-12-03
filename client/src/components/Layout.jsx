@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet } from 'react-router';
 import { useAuth } from '../lib/auth.jsx';
 import { initials } from '../lib/format.js';
 import { CheckListIcon, FolderIcon, Logo, LogoutIcon, UserDocIcon } from './Icons.jsx';

@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router';
 import Layout from './components/Layout.jsx';
 import { useAuth } from './lib/auth.jsx';
 import Documents from './pages/Documents.jsx';

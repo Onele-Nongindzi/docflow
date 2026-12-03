@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext } from 'react-router';
 import DocumentDrawer from '../components/DocumentDrawer.jsx';
 import { FileIcon, SearchIcon, UploadIcon } from '../components/Icons.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
