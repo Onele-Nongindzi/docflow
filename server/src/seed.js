@@ -19,6 +19,7 @@ export const DEMO_USERS = [
   { name: 'Pieter van Wyk', email: 'pieter@docflow.dev', role: 'employee', dept: 'Operations', inactive: true },
 ];
 
+// [title, description, folder, uploader index, status, rejection reason]
 const DOCS = [
   ['Leave Policy 2026', 'Updated annual and family responsibility leave rules.', 'Policies', 0, 'approved'],
   ['New Starter Checklist', 'Everything a new hire needs in week one.', 'Onboarding', 0, 'approved'],
@@ -30,7 +31,8 @@ const DOCS = [
 ];
 
 export function seed(db, uploadDir) {
-  db.exec('DELETE FROM notifications; DELETE FROM documents; DELETE FROM users; DELETE FROM folders;');
+  db.exec(`DELETE FROM notifications; DELETE FROM document_versions; DELETE FROM documents;
+           DELETE FROM users; DELETE FROM folders;`);
   const insertFolder = db.prepare('INSERT INTO folders (name) VALUES (?)');
   for (const name of DEFAULT_FOLDERS) insertFolder.run(name);
   fs.rmSync(uploadDir, { recursive: true, force: true });
@@ -61,6 +63,19 @@ export function seed(db, uploadDir) {
       `-${(DOCS.length - i) * 7} hours`, reviewed
     );
   });
+
+  // Give one pending document an earlier, rejected version so the history view has something to show.
+  const q3 = db.prepare("SELECT * FROM documents WHERE title = 'Q3 Expense Claims Summary'").get();
+  const v1 = crypto.randomUUID() + '.txt';
+  const v1Body = 'Q3 Expense Claims Summary\n\nFirst draft without the September claims.\n';
+  fs.writeFileSync(path.join(uploadDir, v1), v1Body);
+  db.prepare(
+    `INSERT INTO document_versions (document_id, version, original_name, stored_name, mime_type, size_bytes,
+                                    status, reviewer_id, rejection_reason, uploaded_at, reviewed_at)
+     VALUES (?, 1, 'q3-expense-claims-summary.txt', ?, 'text/plain', ?, 'rejected', ?,
+             'September claims are missing. Please add them.', datetime('now', '-2 days'), datetime('now', '-1 days'))`
+  ).run(q3.id, v1, Buffer.byteLength(v1Body), approverId);
+  db.prepare("UPDATE documents SET version = 2, change_note = 'Added the September claims.' WHERE id = ?").run(q3.id);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

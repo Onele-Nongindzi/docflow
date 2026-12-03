@@ -146,7 +146,10 @@ export default function Documents({ view }) {
                 <button onClick={() => setOpenId(d.id)} className="flex w-full items-center gap-4 px-4 py-3.5 text-left hover:bg-slate-50">
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><FileIcon /></span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{d.title}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="truncate font-medium">{d.title}</span>
+                      {d.version > 1 && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">v{d.version}</span>}
+                    </span>
                     <span className="block truncate text-xs text-slate-500">
                       {d.folder} · {d.uploader.name} · {timeAgo(d.uploadedAt)}
                     </span>

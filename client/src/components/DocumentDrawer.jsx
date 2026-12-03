@@ -3,7 +3,9 @@ import { api, downloadDocument } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { formatBytes, formatDate, timeAgo } from '../lib/format.js';
 import { CloseIcon, DownloadIcon, FileIcon } from './Icons.jsx';
+import ResubmitForm from './ResubmitForm.jsx';
 import StatusBadge from './StatusBadge.jsx';
+import VersionHistory from './VersionHistory.jsx';
 
 export default function DocumentDrawer({ docId, onClose, onChanged }) {
   const { user, isReviewer } = useAuth();
@@ -12,12 +14,14 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resubmitting, setResubmitting] = useState(false);
 
   useEffect(() => {
     setDoc(null);
     setError('');
     setRejecting(false);
     setReason('');
+    setResubmitting(false);
     api(`/documents/${docId}`).then(setDoc).catch((e) => setError(e.message));
     const esc = (e) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', esc);
@@ -43,6 +47,9 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
   };
 
   const canReview = doc && isReviewer && doc.status === 'pending' && doc.uploader.id !== user.id;
+  const isOwner = doc && doc.uploader.id === user.id;
+  const canResubmit = isOwner && doc.status === 'rejected';
+  const showHistory = doc && doc.version > 1 && (isOwner || isReviewer);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -58,7 +65,10 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
         {doc && (
           <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6">
             <div>
-              <StatusBadge status={doc.status} />
+              <div className="flex items-center gap-2">
+                <StatusBadge status={doc.status} />
+                {doc.version > 1 && <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">Version {doc.version}</span>}
+              </div>
               <h2 className="mt-3 text-xl font-semibold">{doc.title}</h2>
               {doc.description && <p className="mt-2 text-sm text-slate-600">{doc.description}</p>}
             </div>
@@ -67,6 +77,14 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
               <div className="rounded-lg border border-rose-200 bg-rose-50 p-4">
                 <p className="text-sm font-medium text-rose-800">Reason for rejection</p>
                 <p className="mt-1 text-sm text-rose-700">{doc.rejectionReason}</p>
+                {canResubmit && <p className="mt-2 text-xs text-rose-700/80">Fix the issue and upload a new version below. It goes back to the review queue.</p>}
+              </div>
+            )}
+
+            {doc.status === 'pending' && doc.version > 1 && doc.changeNote && (
+              <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-4">
+                <p className="text-sm font-medium text-indigo-900">What changed in version {doc.version}</p>
+                <p className="mt-1 text-sm text-indigo-800">{doc.changeNote}</p>
               </div>
             )}
 
@@ -90,10 +108,37 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
               {doc.reviewedAt && (<><dt className="text-slate-400">Reviewed</dt><dd>{timeAgo(doc.reviewedAt)}</dd></>)}
             </dl>
 
+            {showHistory && (
+              <section>
+                <h3 className="mb-3 text-sm font-semibold text-slate-700">Version history</h3>
+                <VersionHistory doc={doc} />
+              </section>
+            )}
+
             {isReviewer && doc.status === 'pending' && doc.uploader.id === user.id && (
               <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">You uploaded this, so another approver needs to review it.</p>
             )}
             {error && <p className="text-sm text-rose-600" role="alert">{error}</p>}
+          </div>
+        )}
+
+        {canResubmit && (
+          <div className="border-t border-slate-100 px-6 py-4">
+            {resubmitting ? (
+              <ResubmitForm
+                doc={doc}
+                onCancel={() => setResubmitting(false)}
+                onDone={(updated) => {
+                  setDoc(updated);
+                  setResubmitting(false);
+                  onChanged();
+                }}
+              />
+            ) : (
+              <button onClick={() => setResubmitting(true)} className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">
+                Upload a new version
+              </button>
+            )}
           </div>
         )}
 

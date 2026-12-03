@@ -39,14 +39,19 @@ export async function api(path, { method = 'GET', body, form } = {}) {
   return data;
 }
 
-/** Downloads a protected file (an <a href> can't send the Authorization header). */
-export async function downloadDocument(doc) {
-  const res = await fetch(`/api/documents/${doc.id}/download`, {
-    headers: { Authorization: `Bearer ${tokenStore.get()}` },
-  });
-  if (!res.ok) throw new ApiError(res.status, 'Download failed');
-  const url = URL.createObjectURL(await res.blob());
-  const a = Object.assign(document.createElement('a'), { href: url, download: doc.fileName });
-  a.click();
-  URL.revokeObjectURL(url);
+/** Fetches a protected file as a Blob (an <a href> can't send the Authorization header). */
+export async function fetchFile(path) {
+  const res = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${tokenStore.get()}` } });
+  if (!res.ok) throw new ApiError(res.status, 'Could not load the file');
+  return res.blob();
 }
+
+/** Downloads a protected file under the given name. */
+export async function downloadFile(path, fileName) {
+  const url = URL.createObjectURL(await fetchFile(path));
+  const a = Object.assign(document.createElement('a'), { href: url, download: fileName });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const downloadDocument = (doc) => downloadFile(`/documents/${doc.id}/download`, doc.fileName);

@@ -68,6 +68,30 @@ const MIGRATIONS = [
     // Keep any folder names already used by existing documents.
     db.exec('INSERT OR IGNORE INTO folders (name) SELECT DISTINCT folder FROM documents');
   },
+
+  // 2: resubmitting rejected documents, with a history of earlier versions
+  (db) => {
+    db.exec(`
+      ALTER TABLE documents ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE documents ADD COLUMN change_note TEXT NOT NULL DEFAULT '';
+      CREATE TABLE document_versions (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        document_id       INTEGER NOT NULL REFERENCES documents(id),
+        version           INTEGER NOT NULL,
+        original_name     TEXT NOT NULL,
+        stored_name       TEXT NOT NULL,
+        mime_type         TEXT NOT NULL,
+        size_bytes        INTEGER NOT NULL,
+        change_note       TEXT NOT NULL DEFAULT '',
+        status            TEXT NOT NULL,
+        reviewer_id       INTEGER REFERENCES users(id),
+        rejection_reason  TEXT,
+        uploaded_at       TEXT NOT NULL,
+        reviewed_at       TEXT,
+        UNIQUE (document_id, version)
+      );
+    `);
+  },
 ];
 
 function migrate(db) {

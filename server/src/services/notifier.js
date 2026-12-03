@@ -34,6 +34,11 @@ export function createNotifier(db, mailer = consoleMailer) {
         notify(r, doc.id, 'submitted', `${uploader.full_name} submitted "${doc.title}" for approval`);
       }
     },
+    documentResubmitted(doc, uploader) {
+      for (const r of reviewers.all(uploader.id)) {
+        notify(r, doc.id, 'submitted', `${uploader.full_name} resubmitted "${doc.title}" (version ${doc.version}) for approval`);
+      }
+    },
     documentReviewed(doc) {
       const owner = userById.get(doc.uploader_id);
       if (!owner) return;

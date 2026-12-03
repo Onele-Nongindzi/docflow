@@ -31,6 +31,10 @@ const listSchema = z.object({
   mine: z.enum(['true', 'false']).optional(),
 });
 
+const resubmitSchema = z.object({
+  note: z.string().trim().max(500, 'Keep the note under 500 characters').optional().default(''),
+});
+
 const rejectSchema = z.object({
   reason: z.string().trim().min(5, 'Please give a reason of at least 5 characters').max(500),
 });
@@ -50,6 +54,8 @@ const toPublic = (d) => ({
   mimeType: d.mime_type,
   sizeBytes: d.size_bytes,
   status: d.status,
+  version: d.version,
+  changeNote: d.change_note,
   uploader: { id: d.uploader_id, name: d.uploader_name },
   reviewer: d.reviewer_id ? { id: d.reviewer_id, name: d.reviewer_name } : null,
   rejectionReason: d.rejection_reason,
@@ -63,6 +69,26 @@ const toPublic = (d) => ({
  */
 const canView = (user, doc) =>
   doc.status === 'approved' || doc.uploader_id === user.id || isReviewer(user);
+
+/**
+ * Earlier versions were rejected, so their files and reasons follow the
+ * pending/rejected rule: only the uploader and reviewers can see them.
+ */
+const canSeeHistory = (user, doc) => doc.uploader_id === user.id || isReviewer(user);
+
+const toPublicVersion = (v, current) => ({
+  version: v.version,
+  current,
+  fileName: v.original_name,
+  mimeType: v.mime_type,
+  sizeBytes: v.size_bytes,
+  changeNote: v.change_note,
+  status: v.status,
+  reviewer: v.reviewer_id ? { id: v.reviewer_id, name: v.reviewer_name } : null,
+  rejectionReason: v.rejection_reason,
+  uploadedAt: v.uploaded_at,
+  reviewedAt: v.reviewed_at,
+});
 
 export function documentRoutes(db, { uploadDir, notifier }) {
   const router = Router();
@@ -138,6 +164,29 @@ export function documentRoutes(db, { uploadDir, notifier }) {
     res.download(path.join(uploadDir, doc.stored_name), doc.original_name);
   });
 
+  const loadWithHistory = (id, user) => {
+    const doc = loadVisible(id, user);
+    if (!canSeeHistory(user, doc)) throw forbidden('Only the uploader and approvers can see earlier versions');
+    return doc;
+  };
+  const listVersions = db.prepare(`
+    SELECT v.*, r.full_name AS reviewer_name FROM document_versions v
+    LEFT JOIN users r ON r.id = v.reviewer_id
+    WHERE v.document_id = ? ORDER BY v.version DESC`);
+
+  router.get('/:id/versions', (req, res) => {
+    const doc = loadWithHistory(req.params.id, req.user);
+    res.json([toPublicVersion(doc, true), ...listVersions.all(doc.id).map((v) => toPublicVersion(v, false))]);
+  });
+
+  router.get('/:id/versions/:version/download', (req, res) => {
+    const doc = loadWithHistory(req.params.id, req.user);
+    const wanted = Number(req.params.version);
+    const file = wanted === doc.version ? doc : listVersions.all(doc.id).find((v) => v.version === wanted);
+    if (!file) throw notFound('Version not found');
+    res.download(path.join(uploadDir, file.stored_name), file.original_name);
+  });
+
   router.post('/', upload.single('file'), (req, res) => {
     const cleanup = () => req.file && fs.rmSync(req.file.path, { force: true });
     try {
@@ -157,6 +206,45 @@ export function documentRoutes(db, { uploadDir, notifier }) {
         return created;
       });
       res.status(201).json(toPublic(doc));
+    } catch (err) {
+      cleanup();
+      throw err;
+    }
+  });
+
+  router.post('/:id/resubmit', upload.single('file'), (req, res) => {
+    const cleanup = () => req.file && fs.rmSync(req.file.path, { force: true });
+    try {
+      const doc = loadVisible(req.params.id, req.user);
+      if (doc.uploader_id !== req.user.id) throw forbidden('Only the uploader can resubmit this document');
+      if (doc.status !== 'rejected') throw conflict('Only rejected documents can be resubmitted');
+      if (!req.file) throw badRequest('Attach the updated file');
+      const { note } = validate(resubmitSchema, req.body ?? {});
+
+      const updated = transaction(db, () => {
+        db.prepare(
+          `INSERT INTO document_versions (document_id, version, original_name, stored_name, mime_type, size_bytes,
+                                          change_note, status, reviewer_id, rejection_reason, uploaded_at, reviewed_at)
+           SELECT id, version, original_name, stored_name, mime_type, size_bytes,
+                  change_note, status, reviewer_id, rejection_reason, uploaded_at, reviewed_at
+           FROM documents WHERE id = ?`
+        ).run(doc.id);
+        // The status guard stops a double submit from creating two new versions.
+        const { changes } = db
+          .prepare(
+            `UPDATE documents
+             SET original_name = ?, stored_name = ?, mime_type = ?, size_bytes = ?, change_note = ?,
+                 status = 'pending', reviewer_id = NULL, rejection_reason = NULL, reviewed_at = NULL,
+                 uploaded_at = datetime('now'), version = version + 1
+             WHERE id = ? AND status = 'rejected'`
+          )
+          .run(req.file.originalname, req.file.filename, req.file.mimetype, req.file.size, note, doc.id);
+        if (changes === 0) throw conflict('This document has already been resubmitted');
+        const after = getDoc.get(doc.id);
+        notifier.documentResubmitted(after, req.user);
+        return after;
+      });
+      res.json(toPublic(updated));
     } catch (err) {
       cleanup();
       throw err;
