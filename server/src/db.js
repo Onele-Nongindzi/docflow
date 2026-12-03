@@ -45,10 +45,46 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
 `;
 
-/** Opens (or creates) the SQLite database and applies the schema. */
+export const DEFAULT_FOLDERS = ['Finance', 'HR', 'Onboarding', 'Operations', 'Policies'];
+
+/**
+ * Schema changes after the first release. Each entry runs once, in order, and
+ * PRAGMA user_version records how many have been applied, so existing
+ * databases are upgraded in place on start-up.
+ */
+const MIGRATIONS = [
+  // 1: admin user management and editable folders
+  (db) => {
+    db.exec(`
+      ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;
+      CREATE TABLE folders (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `);
+    const add = db.prepare('INSERT OR IGNORE INTO folders (name) VALUES (?)');
+    for (const name of DEFAULT_FOLDERS) add.run(name);
+    // Keep any folder names already used by existing documents.
+    db.exec('INSERT OR IGNORE INTO folders (name) SELECT DISTINCT folder FROM documents');
+  },
+];
+
+function migrate(db) {
+  const { user_version: current } = db.prepare('PRAGMA user_version').get();
+  for (let v = current; v < MIGRATIONS.length; v++) {
+    transaction(db, () => {
+      MIGRATIONS[v](db);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
+  }
+}
+
+/** Opens (or creates) the SQLite database, applies the schema and runs migrations. */
 export function openDatabase(file = ':memory:') {
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }
 

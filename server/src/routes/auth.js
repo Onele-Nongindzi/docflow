@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { conflict, unauthorized, validate } from '../errors.js';
+import { conflict, forbidden, unauthorized, validate } from '../errors.js';
 import { signToken } from '../middleware/auth.js';
 
 const registerSchema = z.object({
@@ -52,6 +52,8 @@ export function authRoutes(db, { jwtSecret, requireAuth }) {
     const user = findByEmail.get(email);
     const ok = await bcrypt.compare(password, user?.password_hash ?? dummyHash);
     if (!user || !ok) throw unauthorized('Incorrect email or password');
+    // Only revealed after a correct password, so it doesn't leak which accounts exist.
+    if (!user.is_active) throw forbidden('This account has been deactivated. Contact an administrator.');
     res.json({ token: signToken(user, jwtSecret), user: toPublic(user) });
   });
 

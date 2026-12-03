@@ -31,6 +31,7 @@ export function AuthProvider({ children }) {
     user,
     loading,
     isReviewer: user?.role === 'approver' || user?.role === 'admin',
+    isAdmin: user?.role === 'admin',
     login: (email, password) => signIn('/auth/login', { email, password }),
     register: (data) => signIn('/auth/register', data),
     logout,

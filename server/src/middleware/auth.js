@@ -8,7 +8,7 @@ export function signToken(user, secret, expiresIn = '8h') {
 /** Verifies the Bearer token and loads the current user onto req.user. */
 export function requireAuth(db, secret) {
   const findUser = db.prepare(
-    'SELECT id, full_name, email, role, department FROM users WHERE id = ?'
+    'SELECT id, full_name, email, role, department, is_active FROM users WHERE id = ?'
   );
   return (req, _res, next) => {
     const header = req.get('authorization') ?? '';
@@ -18,6 +18,8 @@ export function requireAuth(db, secret) {
       const payload = jwt.verify(token, secret);
       const user = findUser.get(Number(payload.sub));
       if (!user) return next(unauthorized('Account no longer exists'));
+      // Checked on every request, so deactivating someone signs them out at once.
+      if (!user.is_active) return next(unauthorized('This account has been deactivated'));
       req.user = user;
       next();
     } catch {
@@ -30,5 +32,10 @@ export const isReviewer = (user) => user.role === 'approver' || user.role === 'a
 
 export function requireReviewer(req, _res, next) {
   if (!isReviewer(req.user)) return next(forbidden('Only approvers can review documents'));
+  next();
+}
+
+export function requireAdmin(req, _res, next) {
+  if (req.user.role !== 'admin') return next(forbidden('Only administrators can do that'));
   next();
 }

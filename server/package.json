@@ -7,7 +7,7 @@
     "start": "node --no-warnings src/index.js",
     "dev": "node --no-warnings --watch src/index.js",
     "seed": "node --no-warnings src/seed.js",
-    "test": "node --no-warnings --test --test-reporter=spec"
+    "test": "node --no-warnings --test --test-reporter=spec \"test/**/*.test.js\""
   },
   "license": "MIT",
   "dependencies": {

@@ -2,11 +2,11 @@ import { useCallback, useState } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { useAuth } from '../lib/auth.jsx';
 import { initials } from '../lib/format.js';
-import { CheckListIcon, FolderIcon, Logo, LogoutIcon, UserDocIcon } from './Icons.jsx';
+import { CheckListIcon, FolderIcon, Logo, LogoutIcon, ShieldIcon, UserDocIcon } from './Icons.jsx';
 import NotificationBell from './NotificationBell.jsx';
 
 export default function Layout() {
-  const { user, isReviewer, logout } = useAuth();
+  const { user, isReviewer, isAdmin, logout } = useAuth();
   const [version, setVersion] = useState(0);
   const [focusId, setFocusId] = useState(null);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
@@ -15,6 +15,7 @@ export default function Layout() {
     { to: '/', label: 'Directory', icon: FolderIcon, end: true },
     { to: '/mine', label: 'My uploads', icon: UserDocIcon },
     ...(isReviewer ? [{ to: '/review', label: 'Review queue', icon: CheckListIcon }] : []),
+    ...(isAdmin ? [{ to: '/admin', label: 'Admin', icon: ShieldIcon }] : []),
   ];
 
   const linkClass = ({ isActive }) =>

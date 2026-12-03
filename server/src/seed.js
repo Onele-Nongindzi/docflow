@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { openDatabase } from './db.js';
+import { DEFAULT_FOLDERS, openDatabase } from './db.js';
 
 export const DEMO_PASSWORD = 'Demo1234!';
 
@@ -16,6 +16,7 @@ export const DEMO_USERS = [
   { name: 'Lwazi Dlamini', email: 'lwazi@docflow.dev', role: 'employee', dept: 'Finance' },
   { name: 'Sipho Ndlovu', email: 'sipho@docflow.dev', role: 'approver', dept: 'Operations' },
   { name: 'Ayanda Khumalo', email: 'admin@docflow.dev', role: 'admin', dept: 'IT' },
+  { name: 'Pieter van Wyk', email: 'pieter@docflow.dev', role: 'employee', dept: 'Operations', inactive: true },
 ];
 
 const DOCS = [
@@ -29,15 +30,19 @@ const DOCS = [
 ];
 
 export function seed(db, uploadDir) {
-  db.exec('DELETE FROM notifications; DELETE FROM documents; DELETE FROM users;');
+  db.exec('DELETE FROM notifications; DELETE FROM documents; DELETE FROM users; DELETE FROM folders;');
+  const insertFolder = db.prepare('INSERT INTO folders (name) VALUES (?)');
+  for (const name of DEFAULT_FOLDERS) insertFolder.run(name);
   fs.rmSync(uploadDir, { recursive: true, force: true });
   fs.mkdirSync(uploadDir, { recursive: true });
 
   const hash = bcrypt.hashSync(DEMO_PASSWORD, 10);
   const insertUser = db.prepare(
-    'INSERT INTO users (full_name, email, password_hash, role, department) VALUES (?, ?, ?, ?, ?)'
+    'INSERT INTO users (full_name, email, password_hash, role, department, is_active) VALUES (?, ?, ?, ?, ?, ?)'
   );
-  const ids = DEMO_USERS.map((u) => Number(insertUser.run(u.name, u.email, hash, u.role, u.dept).lastInsertRowid));
+  const ids = DEMO_USERS.map((u) =>
+    Number(insertUser.run(u.name, u.email, hash, u.role, u.dept, u.inactive ? 0 : 1).lastInsertRowid)
+  );
   const approverId = ids[2];
 
   const insertDoc = db.prepare(
@@ -62,5 +67,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   fs.mkdirSync(path.dirname(config.dbFile), { recursive: true });
   seed(openDatabase(config.dbFile), config.uploadDir);
   console.log('Seeded demo data. Sign in with any of:');
-  for (const u of DEMO_USERS) console.log(`  ${u.email.padEnd(22)} ${u.role.padEnd(9)} password: ${DEMO_PASSWORD}`);
+  for (const u of DEMO_USERS.filter((u) => !u.inactive)) console.log(`  ${u.email.padEnd(22)} ${u.role.padEnd(9)} password: ${DEMO_PASSWORD}`);
 }

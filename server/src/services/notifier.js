@@ -16,7 +16,7 @@ export function createNotifier(db, mailer = consoleMailer) {
     'INSERT INTO notifications (user_id, document_id, type, message) VALUES (?, ?, ?, ?)'
   );
   const reviewers = db.prepare(
-    "SELECT id, email FROM users WHERE role IN ('approver', 'admin') AND id != ?"
+    "SELECT id, email FROM users WHERE role IN ('approver', 'admin') AND is_active = 1 AND id != ?"
   );
   const userById = db.prepare('SELECT id, email FROM users WHERE id = ?');
 

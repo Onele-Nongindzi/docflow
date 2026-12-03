@@ -4,7 +4,8 @@ import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from './errors.js';
-import { requireAuth } from './middleware/auth.js';
+import { requireAdmin, requireAuth } from './middleware/auth.js';
+import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { documentRoutes, MAX_BYTES } from './routes/documents.js';
 import { notificationRoutes } from './routes/notifications.js';
@@ -30,6 +31,7 @@ export function createApp({ db, jwtSecret, uploadDir, mailer, staticDir, logErro
   app.use('/api/auth', authRoutes(db, { jwtSecret, requireAuth: auth }));
   app.use('/api/documents', auth, documentRoutes(db, { uploadDir, notifier }));
   app.use('/api/notifications', auth, notificationRoutes(db));
+  app.use('/api/admin', auth, requireAdmin, adminRoutes(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   // In production the built React app is served from the same origin.

@@ -8,8 +8,6 @@ import { transaction } from '../db.js';
 import { badRequest, conflict, forbidden, notFound, validate } from '../errors.js';
 import { isReviewer, requireReviewer } from '../middleware/auth.js';
 
-export const FOLDERS = ['Finance', 'HR', 'Onboarding', 'Operations', 'Policies'];
-
 const ALLOWED_TYPES = {
   'application/pdf': '.pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
@@ -23,12 +21,12 @@ export const MAX_BYTES = 10 * 1024 * 1024;
 const uploadSchema = z.object({
   title: z.string().trim().min(3, 'Title must be at least 3 characters').max(120),
   description: z.string().trim().max(500).optional().default(''),
-  folder: z.enum(FOLDERS, { error: 'Choose a valid folder' }),
+  folder: z.string({ error: 'Choose a valid folder' }).trim().min(1, 'Choose a valid folder').max(40),
 });
 
 const listSchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
-  folder: z.enum(FOLDERS).optional(),
+  folder: z.string().trim().max(40).optional(),
   q: z.string().trim().max(100).optional(),
   mine: z.enum(['true', 'false']).optional(),
 });
@@ -84,6 +82,14 @@ export function documentRoutes(db, { uploadDir, notifier }) {
   });
 
   const getDoc = db.prepare(`${SELECT_DOC} WHERE d.id = ?`);
+  const listFolders = db.prepare('SELECT name FROM folders ORDER BY name COLLATE NOCASE');
+  const folderByName = db.prepare('SELECT name FROM folders WHERE name = ? COLLATE NOCASE');
+  /** Returns the folder's canonical name, or throws if it doesn't exist. */
+  const resolveFolder = (name) => {
+    const folder = folderByName.get(name);
+    if (!folder) throw badRequest('Validation failed', [{ field: 'folder', message: 'Choose a valid folder' }]);
+    return folder.name;
+  };
   const loadVisible = (id, user) => {
     const doc = getDoc.get(Number(id));
     if (!doc || !canView(user, doc)) throw notFound('Document not found');
@@ -123,7 +129,7 @@ export function documentRoutes(db, { uploadDir, notifier }) {
     res.json({ ...stats, total: stats.pending + stats.approved + stats.rejected });
   });
 
-  router.get('/folders', (_req, res) => res.json(FOLDERS));
+  router.get('/folders', (_req, res) => res.json(listFolders.all().map((f) => f.name)));
 
   router.get('/:id', (req, res) => res.json(toPublic(loadVisible(req.params.id, req.user))));
 
@@ -137,6 +143,7 @@ export function documentRoutes(db, { uploadDir, notifier }) {
     try {
       if (!req.file) throw badRequest('Attach a file to upload');
       const data = validate(uploadSchema, req.body);
+      data.folder = resolveFolder(data.folder);
       const doc = transaction(db, () => {
         const { lastInsertRowid } = db
           .prepare(
