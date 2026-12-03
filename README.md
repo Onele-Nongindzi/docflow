@@ -8,12 +8,17 @@ A full-stack document upload and approval workflow. Employees upload company doc
 
 - **JWT authentication** with bcrypt-hashed passwords and three roles: employee, approver and admin
 - **Upload and review workflow**: an upload is *pending* until a reviewer decides on it. Rejecting requires a written reason.
-- **Clear visibility rules**: approved documents are visible to everyone. Pending and rejected documents are visible only to their uploader and to approvers.
+- **Clear visibility rules**: approved documents are visible to everyone. Pending, rejected and archived documents, earlier versions and activity are visible only to their uploader and to approvers.
 - **Separation of duties**: approvers can't review their own uploads, and a decision can't be overwritten (concurrent reviews return `409`)
-- **Notifications**: approvers are notified of new submissions, and uploaders are notified of each decision. The notification bell polls in the background and refreshes the document list when something changes. Email delivery goes through a pluggable mailer (logged to the console by default).
+- **Resubmission and version history**: the uploader of a rejected document can upload a corrected version with a note on what changed. It goes back to the review queue, and every earlier version is kept with its decision, reason and file.
+- **Activity log and archiving**: each document has a timeline of who uploaded, reviewed, resubmitted, archived or restored it. Uploaders and admins can archive a document to take it out of circulation without deleting anything, and restore it later.
+- **Admin screen**: change roles, deactivate and reactivate accounts (which signs the person out at once), add, rename and delete folders, and browse an organisation-wide audit trail.
+- **Live updates**: a server-sent-events stream pushes notifications and "documents changed" signals, so lists and the bell update without a reload. The stream carries no document data, and the client falls back to polling while disconnected. Email delivery goes through a pluggable mailer (logged to the console by default).
+- **In-browser preview**: PDFs, images and text files open in a preview, including earlier versions. Files are fetched with the user's token and shown from `blob:` URLs, so they never sit at a shareable address.
 - **Safe file handling**: a type allow-list, a 10 MB limit and random file names on disk. Failed uploads are cleaned up, and downloads are permission-checked.
 - **Responsive UI**: React and Tailwind, with a sticky header. The notification dropdown is capped to the viewport and never overlaps page content on desktop or mobile.
-- **Tested**: an integration test suite (Node test runner and Supertest) covers authentication, permissions, visibility and the full review flow.
+- **Schema migrations**: existing databases are upgraded in place on start-up, and history for existing documents is rebuilt into the audit log.
+- **Tested**: an integration test suite (Node test runner and Supertest) covers authentication, permissions, visibility, the full review flow, resubmission, archiving, the admin API and the live event stream.
 
 | Review with reason | Mobile |
 |---|---|
@@ -68,28 +73,42 @@ The API serves the built front end from the same origin. See `server/.env.exampl
 | GET | `/api/documents/:id/download` | signed in | Download, if visible to you |
 | POST | `/api/documents/:id/approve` | approver | Approve a pending document |
 | POST | `/api/documents/:id/reject` | approver | Reject a pending document; body: `{ "reason": "..." }` |
+| POST | `/api/documents/:id/resubmit` | uploader | Upload a new version of a rejected document (`file`, optional `note`) |
+| GET | `/api/documents/:id/versions` | uploader, approver | Every version with its decision |
+| GET | `/api/documents/:id/versions/:n/download` | uploader, approver | Download a specific version |
+| GET | `/api/documents/:id/activity` | uploader, approver | Timeline of events for one document |
+| POST | `/api/documents/:id/archive`, `/restore` | uploader, admin | Archive or restore a document |
+| GET | `/api/documents?archived=true` | signed in | Archived documents you can see |
 | GET | `/api/notifications` | signed in | `{ unread, items }` |
 | POST | `/api/notifications/:id/read`, `/read-all` | signed in | Mark as read |
+| GET | `/api/events` | signed in | Server-sent events: `notification`, `documents`, `folders`, `account` |
+| GET | `/api/admin/users` | admin | Users with roles, status and document counts |
+| PATCH | `/api/admin/users/:id` | admin | `{ role?, isActive? }` (not your own account) |
+| GET, POST | `/api/admin/folders` | admin | List folders, or create one: `{ name }` |
+| PATCH, DELETE | `/api/admin/folders/:id` | admin | Rename (moves its documents), or delete if empty |
+| GET | `/api/admin/activity?type=&offset=` | admin | Audit trail, 50 per page; `type` is `document`, `user` or `folder` |
 
 ## Project structure
 
 ```
 server/
   src/app.js              Express app factory (dependencies injected for tests)
-  src/routes/             auth, documents, notifications
-  src/services/notifier.js  in-app and email notifications
-  test/api.test.js        integration tests
+  src/db.js               schema and numbered migrations (PRAGMA user_version)
+  src/routes/             auth, documents, notifications, events, admin
+  src/services/           notifier (in-app and email), audit log, live event hub
+  test/                   integration tests, one file per area
 client/
-  src/pages/              Login, Documents (directory, my uploads, review queue)
-  src/components/         Layout, NotificationBell, UploadModal, DocumentDrawer
+  src/pages/              Login, Documents (directory, my uploads, review queue, archive), Admin
+  src/components/         Layout, NotificationBell, UploadModal, DocumentDrawer, FilePreview,
+                          VersionHistory, ResubmitForm, ActivityTimeline, admin/ panels
+  src/lib/                API client, auth context, live event stream
 ```
 
 ## Roadmap
 
-- Admin screen for promoting users to approver
-- Version history when a rejected document is resubmitted
-- Server-sent events instead of polling for notifications
 - Store uploads in S3 or Azure Blob Storage
+- Share live events across several server instances (for example Redis pub/sub)
+- Password reset and admin-created accounts
 
 ---
 
