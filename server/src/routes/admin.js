@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { transaction } from '../db.js';
 import { badRequest, conflict, notFound, validate } from '../errors.js';
+import { SELECT_AUDIT, toPublicEvent } from '../services/audit.js';
 
 const ROLES = ['employee', 'approver', 'admin'];
 
@@ -31,10 +32,16 @@ const toPublicUser = (u) => ({
   createdAt: u.created_at,
 });
 
+const activitySchema = z.object({
+  type: z.enum(['document', 'user', 'folder']).optional(),
+  offset: z.coerce.number().int().min(0).optional().default(0),
+});
+const PAGE = 50;
+
 const toPublicFolder = (f) => ({ id: f.id, name: f.name, documentCount: f.document_count });
 
 /** Admin-only endpoints. Mounted behind requireAuth + requireAdmin. */
-export function adminRoutes(db, { hooks = {} } = {}) {
+export function adminRoutes(db, { audit }) {
   const router = Router();
 
   const SELECT_USERS = `
@@ -60,7 +67,9 @@ export function adminRoutes(db, { hooks = {} } = {}) {
         db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(data.isActive ? 1 : 0, before.id);
       }
       const updated = getUser.get(before.id);
-      hooks.userChanged?.(req.user, before, updated);
+      const log = (action, detail = '') => audit.log({ actor: req.user, action, targetUserId: before.id, detail });
+      if (updated.role !== before.role) log('user.role_changed', `${before.role} → ${updated.role}`);
+      if (updated.is_active !== before.is_active) log(updated.is_active ? 'user.reactivated' : 'user.deactivated');
       return updated;
     });
     res.json(toPublicUser(after));
@@ -83,7 +92,7 @@ export function adminRoutes(db, { hooks = {} } = {}) {
     const folder = transaction(db, () => {
       const { lastInsertRowid } = db.prepare('INSERT INTO folders (name) VALUES (?)').run(name);
       const created = getFolder.get(lastInsertRowid);
-      hooks.folderCreated?.(req.user, created);
+      audit.log({ actor: req.user, action: 'folder.created', detail: created.name });
       return created;
     });
     res.status(201).json(toPublicFolder(folder));
@@ -100,7 +109,9 @@ export function adminRoutes(db, { hooks = {} } = {}) {
       // Documents store the folder by name, so move them with it.
       db.prepare('UPDATE documents SET folder = ? WHERE folder = ? COLLATE NOCASE').run(name, before.name);
       const updated = getFolder.get(before.id);
-      hooks.folderRenamed?.(req.user, before, updated);
+      if (updated.name !== before.name) {
+        audit.log({ actor: req.user, action: 'folder.renamed', detail: `${before.name} → ${updated.name}` });
+      }
       return updated;
     });
     res.json(toPublicFolder(after));
@@ -114,9 +125,21 @@ export function adminRoutes(db, { hooks = {} } = {}) {
     }
     transaction(db, () => {
       db.prepare('DELETE FROM folders WHERE id = ?').run(folder.id);
-      hooks.folderDeleted?.(req.user, folder);
+      audit.log({ actor: req.user, action: 'folder.deleted', detail: folder.name });
     });
     res.status(204).end();
+  });
+
+  router.get('/activity', (req, res) => {
+    const { type, offset } = validate(activitySchema, req.query);
+    const where = type ? "WHERE a.action LIKE ? || '.%'" : '';
+    const rows = db
+      .prepare(`${SELECT_AUDIT} ${where} ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?`)
+      .all(...(type ? [type] : []), PAGE + 1, offset);
+    res.json({
+      items: rows.slice(0, PAGE).map(toPublicEvent),
+      nextOffset: rows.length > PAGE ? offset + PAGE : null,
+    });
   });
 
   return router;

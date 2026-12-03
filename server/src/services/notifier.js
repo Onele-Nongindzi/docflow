@@ -39,6 +39,16 @@ export function createNotifier(db, mailer = consoleMailer) {
         notify(r, doc.id, 'submitted', `${uploader.full_name} resubmitted "${doc.title}" (version ${doc.version}) for approval`);
       }
     },
+    /** Tells the uploader when someone else (an admin) archives or restores their document. */
+    documentArchiveChanged(doc, actor, archived) {
+      if (doc.uploader_id === actor.id) return;
+      const owner = userById.get(doc.uploader_id);
+      if (!owner) return;
+      const message = archived
+        ? `"${doc.title}" was archived by ${actor.full_name}`
+        : `"${doc.title}" was restored by ${actor.full_name}`;
+      notify(owner, doc.id, archived ? 'archived' : 'restored', message);
+    },
     documentReviewed(doc) {
       const owner = userById.get(doc.uploader_id);
       if (!owner) return;

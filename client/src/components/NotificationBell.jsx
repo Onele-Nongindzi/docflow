@@ -4,7 +4,9 @@ import { timeAgo } from '../lib/format.js';
 import { BellIcon } from './Icons.jsx';
 
 const POLL_MS = 15000;
-const dot = { submitted: 'bg-amber-400', approved: 'bg-emerald-500', rejected: 'bg-rose-500' };
+const dot = {
+  submitted: 'bg-amber-400', approved: 'bg-emerald-500', rejected: 'bg-rose-500', archived: 'bg-slate-400', restored: 'bg-sky-500',
+};
 
 /**
  * Bell lives in the sticky header, so it stays put while the page scrolls.

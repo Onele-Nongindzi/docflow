@@ -9,6 +9,7 @@ import { adminRoutes } from './routes/admin.js';
 import { authRoutes } from './routes/auth.js';
 import { documentRoutes, MAX_BYTES } from './routes/documents.js';
 import { notificationRoutes } from './routes/notifications.js';
+import { createAudit } from './services/audit.js';
 import { createNotifier } from './services/notifier.js';
 
 /**
@@ -22,6 +23,7 @@ export function createApp({ db, jwtSecret, uploadDir, mailer, staticDir, logErro
   const app = express();
   const auth = requireAuth(db, jwtSecret);
   const notifier = createNotifier(db, mailer);
+  const audit = createAudit(db);
 
   app.disable('x-powered-by');
   app.use(helmet());
@@ -29,9 +31,9 @@ export function createApp({ db, jwtSecret, uploadDir, mailer, staticDir, logErro
 
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
   app.use('/api/auth', authRoutes(db, { jwtSecret, requireAuth: auth }));
-  app.use('/api/documents', auth, documentRoutes(db, { uploadDir, notifier }));
+  app.use('/api/documents', auth, documentRoutes(db, { uploadDir, notifier, audit }));
   app.use('/api/notifications', auth, notificationRoutes(db));
-  app.use('/api/admin', auth, requireAdmin, adminRoutes(db));
+  app.use('/api/admin', auth, requireAdmin, adminRoutes(db, { audit }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   // In production the built React app is served from the same origin.

@@ -12,6 +12,14 @@ const VIEWS = {
   directory: { title: 'Document directory', subtitle: 'Approved company documents, plus anything you have submitted.' },
   mine: { title: 'My uploads', subtitle: 'Track the status of documents you have submitted.' },
   review: { title: 'Review queue', subtitle: 'Documents waiting for an approver.' },
+  archive: { title: 'Archive', subtitle: 'Documents taken out of circulation. Open one to restore it.' },
+};
+
+const EMPTY = {
+  directory: ['No documents found', 'Try a different filter, or upload one.'],
+  mine: ['No documents found', 'Try a different filter, or upload one.'],
+  review: ['Nothing to review', 'New submissions will appear here.'],
+  archive: ['The archive is empty', 'Archived documents will appear here.'],
 };
 
 const TABS = [
@@ -60,6 +68,7 @@ export default function Documents({ view }) {
     if (folder) params.set('folder', folder);
     if (q) params.set('q', q);
     if (view === 'mine') params.set('mine', 'true');
+    if (view === 'archive') params.set('archived', 'true');
     let alive = true;
     api(`/documents?${params}`).then((d) => alive && setDocs(d));
     api('/documents/stats').then((s) => alive && setStats(s));
@@ -82,12 +91,12 @@ export default function Documents({ view }) {
           <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
           <p className="mt-1 text-sm text-slate-500">{subtitle}</p>
         </div>
-        <button onClick={() => setUploading(true)} className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700">
+        {view !== 'archive' && <button onClick={() => setUploading(true)} className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-700">
           <UploadIcon className="h-4 w-4" /> Upload document
-        </button>
+        </button>}
       </div>
 
-      {stats && view !== 'review' && (
+      {stats && (view === 'directory' || view === 'mine') && (
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
             ['Total', stats.total, 'text-slate-900'],
@@ -136,8 +145,8 @@ export default function Documents({ view }) {
         ) : docs.length === 0 ? (
           <div className="p-12 text-center">
             <FileIcon className="mx-auto h-10 w-10 text-slate-300" />
-            <p className="mt-3 font-medium">{view === 'review' ? 'Nothing to review' : 'No documents found'}</p>
-            <p className="text-sm text-slate-400">{view === 'review' ? 'New submissions will appear here.' : 'Try a different filter, or upload one.'}</p>
+            <p className="mt-3 font-medium">{EMPTY[view][0]}</p>
+            <p className="text-sm text-slate-400">{EMPTY[view][1]}</p>
           </div>
         ) : (
           <ul className="divide-y divide-slate-100">
@@ -151,7 +160,7 @@ export default function Documents({ view }) {
                       {d.version > 1 && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">v{d.version}</span>}
                     </span>
                     <span className="block truncate text-xs text-slate-500">
-                      {d.folder} · {d.uploader.name} · {timeAgo(d.uploadedAt)}
+                      {d.folder} · {d.uploader.name} · {d.archived ? `archived ${timeAgo(d.archived.at)}` : timeAgo(d.uploadedAt)}
                     </span>
                     {d.status === 'rejected' && d.rejectionReason && (
                       <span className="mt-1 block truncate text-xs text-rose-600">Reason: {d.rejectionReason}</span>

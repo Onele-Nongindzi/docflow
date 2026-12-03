@@ -28,6 +28,7 @@ export default function App() {
           path="review"
           element={<RequireAuth reviewerOnly><Documents view="review" /></RequireAuth>}
         />
+        <Route path="archive" element={<Documents view="archive" />} />
         <Route path="admin" element={<RequireAuth adminOnly><Admin /></RequireAuth>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

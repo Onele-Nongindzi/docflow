@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { api, downloadDocument } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { formatBytes, formatDate, timeAgo } from '../lib/format.js';
-import { CloseIcon, DownloadIcon, FileIcon } from './Icons.jsx';
+import ActivityTimeline from './ActivityTimeline.jsx';
+import ConfirmButton from './ConfirmButton.jsx';
+import { ArchiveIcon, CloseIcon, DownloadIcon, FileIcon } from './Icons.jsx';
 import ResubmitForm from './ResubmitForm.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import VersionHistory from './VersionHistory.jsx';
 
 export default function DocumentDrawer({ docId, onClose, onChanged }) {
-  const { user, isReviewer } = useAuth();
+  const { user, isReviewer, isAdmin } = useAuth();
   const [doc, setDoc] = useState(null);
   const [error, setError] = useState('');
   const [rejecting, setRejecting] = useState(false);
@@ -46,10 +48,23 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
     }
   };
 
-  const canReview = doc && isReviewer && doc.status === 'pending' && doc.uploader.id !== user.id;
+  const setArchived = async (archive) => {
+    setError('');
+    try {
+      setDoc(await api(`/documents/${docId}/${archive ? 'archive' : 'restore'}`, { method: 'POST' }));
+      onChanged();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  const archived = Boolean(doc?.archived);
   const isOwner = doc && doc.uploader.id === user.id;
-  const canResubmit = isOwner && doc.status === 'rejected';
-  const showHistory = doc && doc.version > 1 && (isOwner || isReviewer);
+  const canReview = doc && !archived && isReviewer && doc.status === 'pending' && !isOwner;
+  const canResubmit = isOwner && !archived && doc.status === 'rejected';
+  const canArchive = isOwner || isAdmin;
+  const canSeeHistory = isOwner || isReviewer;
+  const showVersions = doc && doc.version > 1 && canSeeHistory;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -72,6 +87,18 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
               <h2 className="mt-3 text-xl font-semibold">{doc.title}</h2>
               {doc.description && <p className="mt-2 text-sm text-slate-600">{doc.description}</p>}
             </div>
+
+            {archived && (
+              <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                <ArchiveIcon className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
+                <div>
+                  <p className="text-sm font-medium text-slate-700">Archived</p>
+                  <p className="text-sm text-slate-500">
+                    By {doc.archived.by.name} {timeAgo(doc.archived.at)}. It's hidden from the directory{canArchive ? ' until restored' : ''}.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {doc.status === 'rejected' && doc.rejectionReason && (
               <div className="rounded-lg border border-rose-200 bg-rose-50 p-4">
@@ -108,11 +135,37 @@ export default function DocumentDrawer({ docId, onClose, onChanged }) {
               {doc.reviewedAt && (<><dt className="text-slate-400">Reviewed</dt><dd>{timeAgo(doc.reviewedAt)}</dd></>)}
             </dl>
 
-            {showHistory && (
+            {showVersions && (
               <section>
                 <h3 className="mb-3 text-sm font-semibold text-slate-700">Version history</h3>
                 <VersionHistory doc={doc} />
               </section>
+            )}
+
+            {canSeeHistory && (
+              <section>
+                <h3 className="mb-3 text-sm font-semibold text-slate-700">Activity</h3>
+                <ActivityTimeline doc={doc} />
+              </section>
+            )}
+
+            {canArchive && (
+              <div className="border-t border-slate-100 pt-4">
+                {archived ? (
+                  <button onClick={() => setArchived(false)} className="text-sm font-medium text-indigo-600 hover:text-indigo-800">
+                    Restore this document
+                  </button>
+                ) : (
+                  <ConfirmButton
+                    tone="danger"
+                    confirmLabel="Archive"
+                    onConfirm={() => setArchived(true)}
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-rose-600"
+                  >
+                    <ArchiveIcon className="h-4 w-4" /> Archive this document
+                  </ConfirmButton>
+                )}
+              </div>
             )}
 
             {isReviewer && doc.status === 'pending' && doc.uploader.id === user.id && (

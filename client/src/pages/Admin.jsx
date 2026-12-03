@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router';
+import ActivityPanel from '../components/admin/ActivityPanel.jsx';
 import FoldersPanel from '../components/admin/FoldersPanel.jsx';
 import UsersPanel from '../components/admin/UsersPanel.jsx';
 import { useToast } from '../components/Toast.jsx';
@@ -6,6 +7,7 @@ import { useToast } from '../components/Toast.jsx';
 const TABS = [
   { id: 'users', label: 'Users', panel: UsersPanel },
   { id: 'folders', label: 'Folders', panel: FoldersPanel },
+  { id: 'activity', label: 'Activity', panel: ActivityPanel },
 ];
 
 export default function Admin() {

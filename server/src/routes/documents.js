@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { transaction } from '../db.js';
 import { badRequest, conflict, forbidden, notFound, validate } from '../errors.js';
 import { isReviewer, requireReviewer } from '../middleware/auth.js';
+import { SELECT_AUDIT, toPublicEvent } from '../services/audit.js';
 
 const ALLOWED_TYPES = {
   'application/pdf': '.pdf',
@@ -29,6 +30,7 @@ const listSchema = z.object({
   folder: z.string().trim().max(40).optional(),
   q: z.string().trim().max(100).optional(),
   mine: z.enum(['true', 'false']).optional(),
+  archived: z.enum(['true', 'false']).optional(),
 });
 
 const resubmitSchema = z.object({
@@ -40,10 +42,11 @@ const rejectSchema = z.object({
 });
 
 const SELECT_DOC = `
-  SELECT d.*, u.full_name AS uploader_name, r.full_name AS reviewer_name
+  SELECT d.*, u.full_name AS uploader_name, r.full_name AS reviewer_name, a.full_name AS archiver_name
   FROM documents d
   JOIN users u ON u.id = d.uploader_id
-  LEFT JOIN users r ON r.id = d.reviewer_id`;
+  LEFT JOIN users r ON r.id = d.reviewer_id
+  LEFT JOIN users a ON a.id = d.archived_by`;
 
 const toPublic = (d) => ({
   id: d.id,
@@ -61,20 +64,24 @@ const toPublic = (d) => ({
   rejectionReason: d.rejection_reason,
   uploadedAt: d.uploaded_at,
   reviewedAt: d.reviewed_at,
+  archived: d.archived_at ? { at: d.archived_at, by: { id: d.archived_by, name: d.archiver_name } } : null,
 });
 
 /**
- * Visibility rule: approved documents are visible to everyone; pending and
- * rejected documents are only visible to their uploader and to reviewers.
- */
-const canView = (user, doc) =>
-  doc.status === 'approved' || doc.uploader_id === user.id || isReviewer(user);
-
-/**
- * Earlier versions were rejected, so their files and reasons follow the
- * pending/rejected rule: only the uploader and reviewers can see them.
+ * Earlier versions, activity and archived documents follow the pending/rejected
+ * rule: only the uploader and reviewers can see them.
  */
 const canSeeHistory = (user, doc) => doc.uploader_id === user.id || isReviewer(user);
+
+/**
+ * Visibility rule: approved documents are visible to everyone; pending,
+ * rejected and archived documents only to their uploader and to reviewers.
+ */
+const canView = (user, doc) =>
+  doc.archived_at ? canSeeHistory(user, doc) : doc.status === 'approved' || canSeeHistory(user, doc);
+
+/** The uploader can archive their own document; admins can archive any. */
+const canArchive = (user, doc) => doc.uploader_id === user.id || user.role === 'admin';
 
 const toPublicVersion = (v, current) => ({
   version: v.version,
@@ -90,7 +97,7 @@ const toPublicVersion = (v, current) => ({
   reviewedAt: v.reviewed_at,
 });
 
-export function documentRoutes(db, { uploadDir, notifier }) {
+export function documentRoutes(db, { uploadDir, notifier, audit }) {
   const router = Router();
   fs.mkdirSync(uploadDir, { recursive: true });
 
@@ -126,8 +133,11 @@ export function documentRoutes(db, { uploadDir, notifier }) {
     const f = validate(listSchema, req.query);
     const where = [];
     const params = [];
+    const archived = f.archived === 'true';
+    where.push(archived ? 'd.archived_at IS NOT NULL' : 'd.archived_at IS NULL');
     if (!isReviewer(req.user)) {
-      where.push("(d.status = 'approved' OR d.uploader_id = ?)");
+      // Others' archived documents are hidden even if they were approved.
+      where.push(archived ? 'd.uploader_id = ?' : "(d.status = 'approved' OR d.uploader_id = ?)");
       params.push(req.user.id);
     }
     if (f.status) (where.push('d.status = ?'), params.push(f.status));
@@ -140,15 +150,15 @@ export function documentRoutes(db, { uploadDir, notifier }) {
       const like = `%${f.q.replace(/[%_]/g, '\\$&')}%`;
       params.push(like, like, like);
     }
-    const sql = `${SELECT_DOC} ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-                 ORDER BY d.uploaded_at DESC, d.id DESC LIMIT 200`;
+    const order = archived ? 'd.archived_at DESC' : 'd.uploaded_at DESC';
+    const sql = `${SELECT_DOC} WHERE ${where.join(' AND ')} ORDER BY ${order}, d.id DESC LIMIT 200`;
     res.json(db.prepare(sql).all(...params).map(toPublic));
   });
 
   router.get('/stats', (req, res) => {
-    const scope = isReviewer(req.user) ? '' : "WHERE status = 'approved' OR uploader_id = ?";
+    const scope = isReviewer(req.user) ? '' : "AND (status = 'approved' OR uploader_id = ?)";
     const rows = db
-      .prepare(`SELECT status, COUNT(*) AS n FROM documents ${scope} GROUP BY status`)
+      .prepare(`SELECT status, COUNT(*) AS n FROM documents WHERE archived_at IS NULL ${scope} GROUP BY status`)
       .all(...(scope ? [req.user.id] : []));
     const stats = { pending: 0, approved: 0, rejected: 0 };
     for (const r of rows) stats[r.status] = r.n;
@@ -166,7 +176,7 @@ export function documentRoutes(db, { uploadDir, notifier }) {
 
   const loadWithHistory = (id, user) => {
     const doc = loadVisible(id, user);
-    if (!canSeeHistory(user, doc)) throw forbidden('Only the uploader and approvers can see earlier versions');
+    if (!canSeeHistory(user, doc)) throw forbidden('Only the uploader and approvers can see the history of this document');
     return doc;
   };
   const listVersions = db.prepare(`
@@ -177,6 +187,12 @@ export function documentRoutes(db, { uploadDir, notifier }) {
   router.get('/:id/versions', (req, res) => {
     const doc = loadWithHistory(req.params.id, req.user);
     res.json([toPublicVersion(doc, true), ...listVersions.all(doc.id).map((v) => toPublicVersion(v, false))]);
+  });
+
+  const listActivity = db.prepare(`${SELECT_AUDIT} WHERE a.document_id = ? ORDER BY a.created_at, a.id`);
+  router.get('/:id/activity', (req, res) => {
+    const doc = loadWithHistory(req.params.id, req.user);
+    res.json(listActivity.all(doc.id).map(toPublicEvent));
   });
 
   router.get('/:id/versions/:version/download', (req, res) => {
@@ -202,6 +218,7 @@ export function documentRoutes(db, { uploadDir, notifier }) {
           .run(data.title, data.description, data.folder, req.file.originalname,
                req.file.filename, req.file.mimetype, req.file.size, req.user.id);
         const created = getDoc.get(lastInsertRowid);
+        audit.log({ actor: req.user, action: 'document.uploaded', documentId: created.id });
         notifier.documentSubmitted(created, req.user);
         return created;
       });
@@ -217,6 +234,7 @@ export function documentRoutes(db, { uploadDir, notifier }) {
     try {
       const doc = loadVisible(req.params.id, req.user);
       if (doc.uploader_id !== req.user.id) throw forbidden('Only the uploader can resubmit this document');
+      if (doc.archived_at) throw conflict('Restore this document before resubmitting it');
       if (doc.status !== 'rejected') throw conflict('Only rejected documents can be resubmitted');
       if (!req.file) throw badRequest('Attach the updated file');
       const { note } = validate(resubmitSchema, req.body ?? {});
@@ -236,11 +254,12 @@ export function documentRoutes(db, { uploadDir, notifier }) {
              SET original_name = ?, stored_name = ?, mime_type = ?, size_bytes = ?, change_note = ?,
                  status = 'pending', reviewer_id = NULL, rejection_reason = NULL, reviewed_at = NULL,
                  uploaded_at = datetime('now'), version = version + 1
-             WHERE id = ? AND status = 'rejected'`
+             WHERE id = ? AND status = 'rejected' AND archived_at IS NULL`
           )
           .run(req.file.originalname, req.file.filename, req.file.mimetype, req.file.size, note, doc.id);
         if (changes === 0) throw conflict('This document has already been resubmitted');
         const after = getDoc.get(doc.id);
+        audit.log({ actor: req.user, action: 'document.resubmitted', documentId: doc.id, detail: note });
         notifier.documentResubmitted(after, req.user);
         return after;
       });
@@ -257,16 +276,18 @@ export function documentRoutes(db, { uploadDir, notifier }) {
     if (doc.uploader_id === req.user.id) {
       throw forbidden('You cannot review a document you uploaded');
     }
+    if (doc.archived_at) throw conflict('This document is archived');
     const updated = transaction(db, () => {
       // The status guard makes this safe if two approvers act at the same time.
       const { changes } = db
         .prepare(
           `UPDATE documents SET status = ?, reviewer_id = ?, rejection_reason = ?, reviewed_at = datetime('now')
-           WHERE id = ? AND status = 'pending'`
+           WHERE id = ? AND status = 'pending' AND archived_at IS NULL`
         )
         .run(decision, req.user.id, reason, doc.id);
       if (changes === 0) throw conflict(`This document has already been ${doc.status}`);
       const after = getDoc.get(doc.id);
+      audit.log({ actor: req.user, action: `document.${decision}`, documentId: doc.id, detail: reason ?? '' });
       notifier.documentReviewed(after);
       return after;
     });
@@ -275,6 +296,30 @@ export function documentRoutes(db, { uploadDir, notifier }) {
 
   router.post('/:id/approve', requireReviewer, review('approved'));
   router.post('/:id/reject', requireReviewer, review('rejected'));
+
+  /** Archiving takes a document out of circulation without deleting anything. */
+  const setArchived = (archive) => (req, res) => {
+    const doc = loadVisible(req.params.id, req.user);
+    if (!canArchive(req.user, doc)) throw forbidden('Only the uploader or an admin can do that');
+    const updated = transaction(db, () => {
+      const { changes } = db
+        .prepare(
+          archive
+            ? "UPDATE documents SET archived_at = datetime('now'), archived_by = ? WHERE id = ? AND archived_at IS NULL"
+            : 'UPDATE documents SET archived_at = NULL, archived_by = NULL WHERE id = ? AND archived_at IS NOT NULL'
+        )
+        .run(...(archive ? [req.user.id, doc.id] : [doc.id]));
+      if (changes === 0) throw conflict(archive ? 'This document is already archived' : 'This document is not archived');
+      audit.log({ actor: req.user, action: archive ? 'document.archived' : 'document.restored', documentId: doc.id });
+      const after = getDoc.get(doc.id);
+      notifier.documentArchiveChanged(after, req.user, archive);
+      return after;
+    });
+    res.json(toPublic(updated));
+  };
+
+  router.post('/:id/archive', setArchived(true));
+  router.post('/:id/restore', setArchived(false));
 
   return router;
 }

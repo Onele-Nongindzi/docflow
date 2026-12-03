@@ -92,7 +92,52 @@ const MIGRATIONS = [
       );
     `);
   },
+
+  // 3: audit trail and archiving
+  (db) => {
+    db.exec(`
+      ALTER TABLE documents ADD COLUMN archived_at TEXT;
+      ALTER TABLE documents ADD COLUMN archived_by INTEGER REFERENCES users(id);
+      CREATE TABLE audit_log (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor_id        INTEGER REFERENCES users(id),
+        action          TEXT NOT NULL,
+        document_id     INTEGER REFERENCES documents(id),
+        target_user_id  INTEGER REFERENCES users(id),
+        detail          TEXT NOT NULL DEFAULT '',
+        created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX idx_audit_document ON audit_log(document_id);
+      CREATE INDEX idx_audit_created ON audit_log(created_at);
+    `);
+    backfillAudit(db);
+  },
 ];
+
+/**
+ * Rebuilds document events (uploads, resubmissions and decisions) from the
+ * documents and their earlier versions. Used when the audit log is first
+ * added to an existing database, and by the seed script.
+ */
+export function backfillAudit(db) {
+  db.exec(`
+    INSERT INTO audit_log (actor_id, action, document_id, detail, created_at)
+    SELECT d.uploader_id, IIF(v.version = 1, 'document.uploaded', 'document.resubmitted'), d.id,
+           IIF(v.version = 1, '', v.change_note), v.uploaded_at
+    FROM document_versions v JOIN documents d ON d.id = v.document_id
+    UNION ALL
+    SELECT uploader_id, IIF(version = 1, 'document.uploaded', 'document.resubmitted'), id,
+           IIF(version = 1, '', change_note), uploaded_at
+    FROM documents;
+
+    INSERT INTO audit_log (actor_id, action, document_id, detail, created_at)
+    SELECT reviewer_id, 'document.' || status, document_id, COALESCE(rejection_reason, ''), reviewed_at
+    FROM document_versions WHERE reviewed_at IS NOT NULL
+    UNION ALL
+    SELECT reviewer_id, 'document.' || status, id, COALESCE(rejection_reason, ''), reviewed_at
+    FROM documents WHERE reviewed_at IS NOT NULL;
+  `);
+}
 
 function migrate(db) {
   const { user_version: current } = db.prepare('PRAGMA user_version').get();

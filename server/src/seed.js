@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
-import { DEFAULT_FOLDERS, openDatabase } from './db.js';
+import { backfillAudit, DEFAULT_FOLDERS, openDatabase } from './db.js';
 
 export const DEMO_PASSWORD = 'Demo1234!';
 
@@ -31,7 +31,7 @@ const DOCS = [
 ];
 
 export function seed(db, uploadDir) {
-  db.exec(`DELETE FROM notifications; DELETE FROM document_versions; DELETE FROM documents;
+  db.exec(`DELETE FROM audit_log; DELETE FROM notifications; DELETE FROM document_versions; DELETE FROM documents;
            DELETE FROM users; DELETE FROM folders;`);
   const insertFolder = db.prepare('INSERT INTO folders (name) VALUES (?)');
   for (const name of DEFAULT_FOLDERS) insertFolder.run(name);
@@ -73,9 +73,11 @@ export function seed(db, uploadDir) {
     `INSERT INTO document_versions (document_id, version, original_name, stored_name, mime_type, size_bytes,
                                     status, reviewer_id, rejection_reason, uploaded_at, reviewed_at)
      VALUES (?, 1, 'q3-expense-claims-summary.txt', ?, 'text/plain', ?, 'rejected', ?,
-             'September claims are missing. Please add them.', datetime('now', '-2 days'), datetime('now', '-1 days'))`
+             'September claims are missing. Please add them.', datetime('now', '-3 days'), datetime('now', '-2 days'))`
   ).run(q3.id, v1, Buffer.byteLength(v1Body), approverId);
   db.prepare("UPDATE documents SET version = 2, change_note = 'Added the September claims.' WHERE id = ?").run(q3.id);
+
+  backfillAudit(db);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
